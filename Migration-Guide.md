@@ -105,24 +105,113 @@ before then to avoid a hard break.
 
 ## From `initphp/events:^1.0` → `2.0`
 
-The high-level [`Events`](Events-Facade) facade and the underlying
-[`Event`](API-Reference#class-initphpeventsevent) class are
-**unchanged** between 1.x and 2.x. Everything you wrote against the
-1.x line continues to work.
+`composer require initphp/events:^2.0` is the upgrade. The high-level
+[`Events`](Events-Facade) facade keeps the same method names and the
+same call shapes, so most code keeps compiling unchanged. But the
+package fixes two long-standing bugs whose visible behaviour shifts,
+and the facade's default priority changes — read the BC-break notes
+below before deploying.
 
-What's new in 2.0:
+### What's new in 2.0
 
-- **Bundled low-level `EventEmitter`** — see [`EventEmitter`](EventEmitter).
-  Previously only available as the standalone `initphp/event-emitter`
-  package.
+Additive — does not break anything if you ignore it:
+
+- **Bundled low-level [`EventEmitter`](EventEmitter)** — previously
+  only available as the standalone `initphp/event-emitter` package.
 - **`EventEmitterInterface`** is now defined inside this package.
 - **`composer replace`** of `initphp/event-emitter`, so Composer
   refuses to install both packages side-by-side.
 - **Backwards-compatibility aliases** for the old
   `InitPHP\EventEmitter\*` namespace.
+- New high-level surface on `Event` / `Events`: **`once()`**,
+  **`off()`**, **`removeAllListeners()`**, **`clearDebug()`**, and
+  **`getEmitter()`**.
+- New singleton lifecycle on the facade: **`getInstance()`** (now
+  public; was `protected` in 1.x), **`setInstance($event)`**, and
+  **`reset()`** — finally usable test hooks.
+- New low-level method: **`EventEmitter::clearOnceListeners(?string)`**
+  (also added to `EventEmitterInterface`).
 
-There are no breaking changes for callers of `Events::on()` /
-`Events::trigger()`. Upgrade with:
+### Step 1 — emit() actually runs listeners now
+
+The 1.x line of `EventEmitter::emit()` had a bug where the entire
+listeners array (rather than each individual listener) was passed to
+`call_user_func_array`. Listeners silently never ran.
+
+**The fix in 2.0 means previously-silent listeners will now actually
+execute.** Audit every `EventEmitter::emit()` call site — if your old
+code relied on listeners *not* firing, that is now broken.
+
+### Step 2 — listeners now run in priority order
+
+The 1.x `EventEmitter::listeners()` had a bug: `ksort()` was applied to
+the wrong array level (the inner per-priority listener list, which is
+already numerically indexed `[0, 1, 2, …]`), instead of the outer
+priority map. The effect was that listeners ran in **registration
+order**, regardless of their `$priority`.
+
+In 2.0, priority order is honoured: lower numeric priority runs first;
+within the same priority, FIFO by registration order.
+
+- If your 1.x code happened to register listeners in ascending
+  priority order (the obvious style), the visible behaviour does not
+  change.
+- If you registered them in some other order and depended on the
+  registration-order behaviour, the invocation order will flip.
+
+This change affects both `Events::trigger()` and `EventEmitter::emit()`
+— anything that goes through `EventEmitter::listeners()`. Background:
+[Listeners & Priorities](Listeners-and-Priorities).
+
+### Step 3 — `Event::on()` default priority changed
+
+In 1.x, the default for `Event::on()` (and therefore `Events::on()`)
+was `PRIORITY_LOW` (`200`). In 2.0, the default is `PRIORITY_NORMAL`
+(`100`) — matching `EventEmitter::on()` and intuition.
+
+- **No effect** if you always passed an explicit priority.
+- **Effect** if you mixed default-priority `on()` calls with explicit
+  `PRIORITY_LOW` ones: previously they shared a bucket; in 2.0 the
+  defaults now run *before* the explicit `PRIORITY_LOW` ones.
+- The fix: pass `Event::PRIORITY_LOW` explicitly to restore the old
+  positioning, or audit your registrations and decide what you
+  actually meant.
+
+### Step 4 — `once()` on the high-level dispatcher now fires at most once
+
+1.x's `Event::trigger()` pulled listeners via
+`EventEmitter::listeners()` (which includes one-shot listeners) but
+never cleaned them up — so one-shot listeners registered through
+`Event` / `Events` (which… 1.x didn't expose, but if you reached into
+`Event->getEmitter()` you'd see this) fired on every trigger.
+
+2.0's `Event::trigger()` cleans up one-shot listeners in a
+`try/finally` block — they fire **at most once**, even if the chain
+is stopped by a `false` return or a listener throws. The cleanup is
+inseparable from `trigger()`.
+
+### Step 5 — `EventEmitterInterface::clearOnceListeners()` is now required
+
+If you ship your own implementation of `EventEmitterInterface`, you
+must add a `clearOnceListeners(?string $event = null): void` method
+in 2.0. Reference implementation:
+
+```php
+public function clearOnceListeners($event = null)
+{
+    if ($event === null) {
+        // drop every one-shot listener for every event
+    } elseif (!is_string($event)) {
+        throw new \InvalidArgumentException('$event must be a string or null.');
+    } else {
+        // drop one-shot listeners only for the named event
+    }
+}
+```
+
+The bundled `EventEmitter` of course implements it.
+
+### Step 6 — upgrade
 
 ```bash
 composer require initphp/events:^2.0
@@ -132,8 +221,8 @@ composer require initphp/events:^2.0
 
 | Source state | Target | Code changes required |
 | --- | --- | --- |
-| Only `initphp/events:^1.0` | `initphp/events:^2.0` | None. |
-| Only `initphp/event-emitter:^1.0` | `initphp/events:^2.0` | None (alias). Verify the `emit()` fix. |
+| Only `initphp/events:^1.0` | `initphp/events:^2.0` | Verify priority-ordering and `Event::on()` default-priority changes (steps 2–4 above). |
+| Only `initphp/event-emitter:^1.0` | `initphp/events:^2.0` | Use the alias (no source changes). Verify the `emit()` and priority-ordering fixes. If you ship a custom `EventEmitterInterface` implementation, add `clearOnceListeners()`. |
 | Both packages installed | `initphp/events:^2.0` only | `composer remove initphp/event-emitter` (or rely on `replace` — Composer will reject the combo). |
 | Mix of `InitPHP\EventEmitter\*` and `InitPHP\Events\*` `use` statements | Same | Swap `use` statements when you touch each file; both work today. |
 

@@ -14,7 +14,7 @@ The static facade. Defined in [`src/Events.php`](https://github.com/InitPHP/Even
 Detailed narrative: [`Events` facade](Events-Facade).
 
 ```php
-final class Events
+class Events
 {
     const PRIORITY_HIGH   = Event::PRIORITY_HIGH;   // 10
     const PRIORITY_NORMAL = Event::PRIORITY_NORMAL; // 100
@@ -22,26 +22,30 @@ final class Events
 }
 ```
 
-The class declares no public methods of its own; every call is
-forwarded via `__callStatic` / `__call` to a lazily-constructed
-singleton [`Event`](#class-initphpeventsevent) instance.
+Most calls are forwarded via `__callStatic` (and a mirrored `__call`)
+to a lazily-constructed singleton [`Event`](#class-initphpeventsevent)
+instance. Three lifecycle methods are defined on the facade itself:
+`getInstance`, `setInstance`, and `reset`.
 
 ### Constants
 
 | Name | Value | Purpose |
 | --- | --- | --- |
 | `PRIORITY_HIGH` | `10` | Semantic shorthand for "run early". |
-| `PRIORITY_NORMAL` | `100` | Default for `EventEmitter::on()`. |
-| `PRIORITY_LOW` | `200` | Default for `Events::on()`. |
+| `PRIORITY_NORMAL` | `100` | Default for both `Events::on()` and `EventEmitter::on()`. |
+| `PRIORITY_LOW` | `200` | Semantic shorthand for "run late". |
 
 > **Ordering.** See [Listeners & Priorities](Listeners-and-Priorities) —
-> in the current implementation, listeners run in registration order
-> regardless of these values.
+> listeners are dispatched in ascending numeric priority order, with
+> FIFO inside each priority bucket.
 
 ### Static methods (forwarded to `Event`)
 
 ```php
-public static function on(string $name, callable $callback, int $priority = Event::PRIORITY_LOW): void
+public static function on(string $name, callable $callback, int $priority = Event::PRIORITY_NORMAL): Event
+public static function once(string $name, callable $callback, int $priority = Event::PRIORITY_NORMAL): Event
+public static function off(string $name, callable $callback): Event
+public static function removeAllListeners(?string $name = null): Event
 public static function trigger(string $name, ...$arguments): bool
 
 public static function setSimulate(bool $simulate = false): Event
@@ -50,16 +54,45 @@ public static function getSimulate(): bool
 public static function setDebugMode(bool $debugMode = false): Event
 public static function getDebugMode(): bool
 public static function getDebug(): array
+public static function clearDebug(): Event
+
+public static function getEmitter(): EventEmitter
 ```
 
-Each method is documented under [`Class: Event`](#class-initphpeventsevent)
+Each is documented under [`Class: Event`](#class-initphpeventsevent)
 below — `Events` simply exposes them statically.
+
+### Static methods (defined on the facade itself)
+
+```php
+public static function getInstance(): Event
+```
+
+Returns the shared `Event` instance, lazily building one on first call.
+
+```php
+public static function setInstance(Event $event): void
+```
+
+Replaces the shared instance. Useful for injecting a pre-configured
+dispatcher (e.g. one with simulate/debug already enabled, or a test
+double).
+
+```php
+public static function reset(): void
+```
+
+Drops the shared instance so the next facade call rebuilds a fresh
+one. Call this in test setUp/tearDown and at the boundary of each
+request/job in long-running workers (queue workers, persistent HTTP
+servers).
 
 ## Class: `InitPHP\Events\Event`
 
-The implementation behind the [`Events`](#class-initphpeventsevents) facade.
-You can instantiate it directly if you want an "isolated" facade-style
-object (e.g. in tests). Defined in [`src/Event.php`](https://github.com/InitPHP/Events/blob/main/src/Event.php).
+The implementation behind the [`Events`](#class-initphpeventsevents)
+facade. You can instantiate it directly if you want a dispatcher you
+own (e.g. one per request in a long-running worker, or a test double).
+Defined in [`src/Event.php`](https://github.com/InitPHP/Events/blob/main/src/Event.php).
 
 ```php
 final class Event
@@ -82,19 +115,46 @@ public function __construct()
 
 Instantiates a fresh internal `EventEmitter`. Takes no arguments.
 
-### `on(string $name, callable $callback, int $priority = self::PRIORITY_LOW): void`
+### `on(string $name, callable $callback, int $priority = self::PRIORITY_NORMAL): self`
 
-Registers a listener. Forwards to `EventEmitter::on()`. Throws
+Registers a regular listener. Forwards to `EventEmitter::on()`. Throws
 `\InvalidArgumentException` via the underlying emitter if `$name` is
 not a string, `$callback` is not callable, or `$priority` is not an
 integer.
 
-Returns `void` (unlike `EventEmitter::on()`, which is chainable).
+Returns `$this` (chainable).
+
+### `once(string $name, callable $callback, int $priority = self::PRIORITY_NORMAL): self`
+
+Registers a one-shot listener. Forwards to `EventEmitter::once()`.
+Dropped from the registry after the **next** `trigger()` of `$name` —
+even if the chain was stopped by a `false` return, or a listener
+threw (the cleanup runs in a `try/finally` block).
+
+Returns `$this`. Same exception contract as `on()`.
+
+### `off(string $name, callable $callback): self`
+
+Removes a specific listener (regular or one-shot) for `$name`.
+Forwards to `EventEmitter::removeListener()`. Listener identity is
+strict `array_search` — same callable instance, not a
+textually-equivalent rebuild.
+
+Returns `$this`. Throws `\InvalidArgumentException` for invalid types.
+
+### `removeAllListeners(?string $name = null): self`
+
+Drops every listener (regular and one-shot) for `$name`, or every
+listener for every event when `$name` is `null`. Forwards to
+`EventEmitter::removeAllListeners()`.
+
+Returns `$this`. Throws `\InvalidArgumentException` if `$name` is
+neither a string nor `null`.
 
 ### `trigger(string $name, ...$arguments): bool`
 
-Walks the listener list for `$name` and invokes each one with the
-variadic `$arguments` unpacked positionally.
+Walks the listener list for `$name` (in priority order) and invokes
+each one with the variadic `$arguments` unpacked positionally.
 
 - Returns `true` if all listeners ran (or none were registered).
 - Returns `false` as soon as any listener returns strict `false`; the
@@ -103,6 +163,9 @@ variadic `$arguments` unpacked positionally.
   [debug mode](Simulate-and-Debug#debug-mode) is on.
 - Does not invoke listeners when [simulate mode](Simulate-and-Debug#simulate-mode)
   is on, but still records debug rows.
+- One-shot listeners for `$name` are cleared at the end of the call
+  regardless of whether the chain halted or a listener threw — the
+  cleanup runs in a `try/finally` block.
 - Throws `\InvalidArgumentException` if `$name` is not a string.
 
 ### `setSimulate(bool $simulate = false): self` / `getSimulate(): bool`
@@ -119,10 +182,20 @@ a non-boolean is passed. See
 
 ### `getDebug(): array`
 
-Returns the in-memory debug log — a flat array of rows of the form
-`['start' => float, 'end' => float, 'event' => string]`. The array
-accumulates across the lifetime of the object; there is no public
-clear method.
+Returns the in-memory debug log — a list of rows of the form
+`['start' => float, 'end' => float, 'event' => string]`. One row per
+listener invocation while debug mode was on. Returns a copy; mutating
+it does not affect the underlying log.
+
+### `clearDebug(): self`
+
+Empties the debug log without disabling debug mode. Returns `$this`.
+
+### `getEmitter(): EventEmitter`
+
+Returns the underlying `EventEmitter` instance — useful when callers
+need the low-level `emit()` (no short-circuit on `false`) or
+`clearOnceListeners()` on the same registry.
 
 ### `__debugInfo(): array`
 
@@ -137,7 +210,8 @@ Hook for `var_dump()`. Returns:
 ```
 
 The internal `EventEmitter` and its listener registry are deliberately
-not exposed in the debug payload.
+not exposed in the debug payload — call `getEmitter()->listeners()`
+explicitly if you want to inspect them.
 
 ## Class: `InitPHP\Events\EventEmitter`
 
@@ -166,10 +240,17 @@ Registers a one-shot listener. After the first `emit($event)`, all
 
 ### `emit(string $event, array $arguments = []): void`
 
-Invokes every listener (both `on` and `once`) registered for
-`$event`, in registration order. Arguments are unpacked positionally
-by `call_user_func_array`. Throws `\InvalidArgumentException` if
-`$event` is not a string or `$arguments` is not an array.
+Invokes every listener (both `on` and `once`) registered for `$event`,
+in **ascending priority order** (FIFO within a priority bucket).
+Arguments are unpacked positionally by `call_user_func_array`. Throws
+`\InvalidArgumentException` if `$event` is not a string or
+`$arguments` is not an array.
+
+One-shot listeners for `$event` are removed after the call (only when
+the call completes normally — exceptions propagate immediately without
+the cleanup). Higher-level dispatchers that need "fire at most once
+even on exception" semantics should call `clearOnceListeners($event)`
+in their own `try/finally` block (see how `Event::trigger()` does it).
 
 Returns `void`. Does **not** short-circuit on listeners returning
 `false` — use the [`Events` facade](Events-Facade) if you need that
@@ -189,15 +270,31 @@ event. With `null`, clears the entire registry — every event, every
 listener. Throws `\InvalidArgumentException` if `$event` is provided
 but is not a string.
 
+### `clearOnceListeners(?string $event = null): void`
+
+Drops one-shot listeners **without invoking them**. With an event
+name, clears only that event's once-listeners; with `null`, clears
+every one-shot across every event. Regular `on()` listeners are not
+touched.
+
+Mostly used internally by higher-level dispatchers (the
+[`Events`](Events-Facade) facade's `trigger()` uses it in a
+`try/finally` block to honour the once-contract on short-circuit or
+exception). Throws `\InvalidArgumentException` if `$event` is provided
+but is not a string.
+
 ### `listeners(?string $event = null): array`
 
-Returns the current listener snapshot.
+Returns the current listener snapshot, **sorted by priority** (lower
+numeric value first; FIFO within a priority bucket), already merged
+across both the `on` and `once` registries.
 
 - `listeners('user.login')` — flat list of listeners for that event.
 - `listeners()` — flat list of every listener across every event.
 
 The returned array is a copy; mutating it does not affect the
-registry.
+registry. Iteration order matches the order `emit()` would invoke the
+listeners.
 
 ## Interface: `InitPHP\Events\EventEmitterInterface`
 
@@ -207,17 +304,23 @@ Implemented by [`EventEmitter`](#class-initphpeventseventemitter).
 ```php
 interface EventEmitterInterface
 {
-    public function on(string $event, callable $listener, int $priority = 100);
-    public function once(string $event, callable $listener, int $priority = 100);
+    public function on($event, $listener, $priority = 100);
+    public function once($event, $listener, $priority = 100);
 
-    public function emit(string $event, array $arguments = []): void;
+    public function emit($event, $arguments = []);
 
-    public function removeListener(string $event, callable $listener): void;
-    public function removeAllListeners(?string $event = null): void;
+    public function removeListener($event, $listener);
+    public function removeAllListeners($event = null);
+    public function clearOnceListeners($event = null);
 
-    public function listeners(?string $event = null): array;
+    public function listeners($event = null);
 }
 ```
+
+> The interface keeps PHP 5.6-compatible signatures (no scalar type
+> hints, no return types) so it can be implemented on every supported
+> PHP version. The concrete `EventEmitter` adds the same type contracts
+> at runtime via internal guards.
 
 Use this type-hint in code that should accept either the bundled
 `EventEmitter` or your own implementation:
@@ -225,9 +328,13 @@ Use this type-hint in code that should accept either the bundled
 ```php
 final class OrderService
 {
-    public function __construct(private EventEmitterInterface $bus) {}
+    public function __construct(EventEmitterInterface $bus) { /* … */ }
 }
 ```
+
+> `clearOnceListeners()` was added in 2.0. If you ship your own
+> implementation of this interface, you must add this method — see
+> [Migration Guide](Migration-Guide).
 
 ## Backwards-compatibility aliases
 
@@ -260,14 +367,21 @@ no package-specific exception classes.
 
 | Thrown by | Type | When |
 | --- | --- | --- |
-| `Events::on()`, `Events::trigger()` (via `Event`) | `\InvalidArgumentException` | `$name` not a string, simulate/debug flags not boolean. |
-| `EventEmitter::on()` / `once()` / `removeListener()` | `\InvalidArgumentException` | `$event` not a string, `$listener` not callable, `$priority` not an integer. |
-| `EventEmitter::emit()` | `\InvalidArgumentException` | `$event` not a string, `$arguments` not an array. |
-| `EventEmitter::removeAllListeners()` / `listeners()` | `\InvalidArgumentException` | `$event` is provided but is not a string. |
+| `Event::trigger()` / `Events::trigger()` | `\InvalidArgumentException` | `$name` is not a string. |
+| `Event::on()` / `Event::once()` (and the facade equivalents) | `\InvalidArgumentException` | `$name` not a string, `$callback` not callable, or `$priority` not an integer. |
+| `Event::off()` / `Events::off()` | `\InvalidArgumentException` | `$name` not a string or `$callback` not callable. |
+| `Event::removeAllListeners()` / facade | `\InvalidArgumentException` | `$name` is neither a string nor `null`. |
+| `Event::setSimulate()` / `setDebugMode()` (and the facade equivalents) | `\InvalidArgumentException` | The flag value is not a boolean. |
+| `EventEmitter::on()` / `once()` / `removeListener()` | `\InvalidArgumentException` | `$event` not a string, `$listener` not callable, or `$priority` not an integer. |
+| `EventEmitter::emit()` | `\InvalidArgumentException` | `$event` not a string, or `$arguments` not an array. |
+| `EventEmitter::removeAllListeners()` / `listeners()` / `clearOnceListeners()` | `\InvalidArgumentException` | `$event` is provided but is not a string. |
 
 Listeners themselves can throw anything; the package does not catch
 listener exceptions — they propagate out of `trigger()` / `emit()` to
-the caller.
+the caller. `Event::trigger()` runs its one-shot cleanup in a
+`try/finally`, so a throwing listener still leaves the once-registry
+in a clean state. `EventEmitter::emit()` does **not** — its
+once-cleanup runs only on normal completion.
 
 ## See also
 
@@ -281,5 +395,5 @@ the caller.
 - [Stopping Propagation](Stopping-Propagation) — the `return false`
   contract on `Events::trigger()`.
 - [Simulate & Debug Mode](Simulate-and-Debug) — testing and timing.
-- [Migration Guide](Migration-Guide) — coming from
-  `initphp/event-emitter`.
+- [Migration Guide](Migration-Guide) — what changed in 2.0 and what
+  to do about it.

@@ -1,8 +1,8 @@
 # Listeners & Priorities
 
 This page covers the mechanics shared by both APIs: what counts as a
-listener, how event names are normalised, and how the `$priority`
-parameter actually behaves.
+listener, how event names are normalised, and the exact contract for
+the `$priority` parameter.
 
 ## What counts as a listener
 
@@ -92,60 +92,81 @@ codebase already does.
 Empty string `''` is technically a valid name (though not recommended).
 `null`, integers, or other non-strings throw `\InvalidArgumentException`.
 
-## Ordering: registration order is the only guaranteed order
+## Ordering — the contract
 
-Listeners are invoked in the **order they were registered**. This is the
-guarantee you can rely on:
+There are two rules, in this order:
+
+1. **Listeners with a lower numeric priority fire first**, regardless
+   of when they were registered.
+2. **Within the same priority bucket, listeners fire in registration
+   order (FIFO).**
+
+The three convenience constants exist for readability — the names map
+*importance* onto *position*:
 
 ```php
+Event::PRIORITY_HIGH    = 10    // most important → runs first
+Event::PRIORITY_NORMAL  = 100   // default
+Event::PRIORITY_LOW     = 200   // least important → runs last
+```
+
+`Events::PRIORITY_*` are aliases of the `Event::PRIORITY_*` constants
+with the same integer values. `EventEmitter::on()`'s default priority
+is the integer `100` (= `PRIORITY_NORMAL`) — the constants are not
+re-exposed on `EventEmitter` but the value matches.
+
+### Worked example
+
+```php
+use InitPHP\Events\Event;
 use InitPHP\Events\Events;
 
-Events::on('boot', function () { echo "1\n"; });
-Events::on('boot', function () { echo "2\n"; });
-Events::on('boot', function () { echo "3\n"; });
+Events::on('boot', fn () => print("low\n"),    Event::PRIORITY_LOW);     // 200
+Events::on('boot', fn () => print("high-a\n"), Event::PRIORITY_HIGH);    // 10
+Events::on('boot', fn () => print("normal\n"));                          // 100, default
+Events::on('boot', fn () => print("high-b\n"), Event::PRIORITY_HIGH);    // 10
 
 Events::trigger('boot');
 ```
 
-```text
-1
-2
-3
-```
-
-The `$priority` parameter and the `Events::PRIORITY_HIGH` / `PRIORITY_NORMAL`
-/ `PRIORITY_LOW` constants exist on the public API — but in the current
-implementation they do **not** re-order listeners. Both of these execute
-in the same insertion order:
-
-```php
-Events::on('boot', fn() => print("first registered\n"),  Events::PRIORITY_LOW);
-Events::on('boot', fn() => print("second registered\n"), Events::PRIORITY_HIGH);
-```
+Output:
 
 ```text
-first registered
-second registered
+high-a
+high-b
+normal
+low
 ```
 
-### Practical guidance
+- `high-a` runs before `high-b` because rule 2 (FIFO inside a priority)
+  preserves their registration order.
+- `normal` runs after both `high-*` because its numeric priority is
+  larger (rule 1).
+- `low` runs last for the same reason.
 
-- **Treat registration order as authoritative.** If a particular
-  listener must run before others, register it first.
-- **Pass the priority anyway when it expresses intent.** Future versions
-  may honour it; for now the constants serve as readable documentation
-  of *intent*:
+### How `once()` interacts with priority
 
-  ```php
-  Events::on('cache.invalidate', $busterFn,  Events::PRIORITY_HIGH);   // 10
-  Events::on('cache.invalidate', $logger,    Events::PRIORITY_NORMAL); // 100
-  Events::on('cache.invalidate', $metricsFn, Events::PRIORITY_LOW);    // 200
-  ```
+`once()` listeners are stored in a separate internal registry but the
+dispatcher merges them into the same priority-sorted queue at dispatch
+time. So a `once` registered at `PRIORITY_HIGH` runs before a regular
+listener at `PRIORITY_NORMAL`, and is dropped after firing (or after
+the chain halts — the once-contract is "fire at most once").
 
-- **Use a single registration site.** A bootstrap module that wires every
-  listener in one place gives you a clear, top-to-bottom view of the
-  execution order. Avoid scattering `Events::on()` calls across the
-  codebase if order matters.
+See [Once-listeners, removal & cleanup](Stopping-Propagation) (and the
+[`Events` facade](Events-Facade#eventsoncestring-name-callable-callback-int-priority--priority_normal)
+page) for the full once-contract.
+
+### Pre-2.0 caveat
+
+The 1.x line of this package had a bug: `EventEmitter::listeners()`
+applied `ksort()` to the wrong array level, so listeners ran in
+**registration order** regardless of their `$priority`. The bug is
+fixed in 2.0; the ordering described above is the contract from now on.
+
+If your 1.x code happened to register listeners in ascending priority
+order (the obvious style), the visible behaviour does not change in
+2.0. If you registered them in some other order, you'll see the order
+flip. Full details in the [Migration Guide](Migration-Guide#step-2--listeners-now-run-in-priority-order).
 
 ## Duplicate listeners
 
@@ -162,8 +183,9 @@ Events::trigger('clock');
 //   tick
 ```
 
-`EventEmitter::removeListener($event, $cb)` removes **all** instances of
-that callable in one call.
+`Events::off()` / `EventEmitter::removeListener()` removes **all**
+instances of that callable across every priority slot in which it was
+registered.
 
 ## See also
 
@@ -173,3 +195,4 @@ that callable in one call.
   the two APIs that expose this behaviour.
 - [API Reference](API-Reference) — exact method signatures and
   exceptions.
+- [Migration Guide](Migration-Guide) — what changed between 1.x and 2.0.

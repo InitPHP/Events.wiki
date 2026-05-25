@@ -106,44 +106,77 @@ Reference: [`EventEmitter`](EventEmitter).
 ## 4. One-shot bootstrap step
 
 Run an initialiser exactly once, even if the trigger fires more than
-once (e.g. lazy initialisation):
+once (e.g. lazy initialisation). Both APIs expose `once()`:
+
+```php
+use InitPHP\Events\Events;
+
+Events::once('app.ready', function () {
+    Container::warmup();
+});
+
+Events::trigger('app.ready'); // warmup runs
+Events::trigger('app.ready'); // silent no-op
+```
+
+Or, with the low-level emitter:
 
 ```php
 use InitPHP\Events\EventEmitter;
 
 $bus = new EventEmitter();
-
-$bus->once('app.ready', function () {
-    Container::warmup();
-});
-
+$bus->once('app.ready', fn () => Container::warmup());
 $bus->emit('app.ready'); // warmup runs
 $bus->emit('app.ready'); // silent no-op
 ```
 
-Reference: [`EventEmitter` › `once`](EventEmitter#oncestring-event-callable-listener-int-priority--100-this).
+Reference: [`Events` facade › `once`](Events-Facade#eventsoncestring-name-callable-callback-int-priority--priority_normal)
+and [`EventEmitter` › `once`](EventEmitter#oncestring-event-callable-listener-int-priority--100-this).
 
-## 5. Test double — silence listeners temporarily
+## 5. Test isolation — start each test with a clean facade
 
-Dry-run a code path without firing the real listeners:
+Call `Events::reset()` in `setUp()` / `tearDown()` so listeners,
+simulate / debug flags, and the debug log from one test never bleed
+into the next:
 
 ```php
 use InitPHP\Events\Events;
 
-public function test_save_path_is_reached(): void
+final class MyTest extends \PHPUnit\Framework\TestCase
 {
-    Events::setSimulate(true);
+    protected function setUp(): void  { Events::reset(); }
+    protected function tearDown(): void { Events::reset(); }
 
-    // … run the production code path …
+    public function test_save_path_is_reached(): void
+    {
+        $captured = null;
+        Events::on('save', function ($payload) use (&$captured): void {
+            $captured = $payload;
+        });
 
-    Events::setSimulate(false);
+        runProductionCodePath();
+
+        $this->assertSame('expected', $captured);
+    }
 }
 ```
 
-Or, equivalently, run against a fresh `EventEmitter` with no listeners
-attached.
+If you need a *dry-run* of a code path (walk the listener queue without
+actually firing the side effects), combine `reset()` with
+`setSimulate(true)` — or inject a pre-configured dispatcher:
 
-Reference: [Simulate & Debug Mode](Simulate-and-Debug).
+```php
+$dryRun = (new Event())->setSimulate(true)->setDebugMode(true);
+Events::setInstance($dryRun);
+
+runProductionCodePath();
+
+$dispatched = array_column(Events::getDebug(), 'event');
+// $dispatched contains the events that *would* have fired.
+```
+
+Reference: [Simulate & Debug Mode](Simulate-and-Debug),
+[`Events` facade › Singleton lifecycle](Events-Facade#singleton-lifecycle).
 
 ## 6. Lightweight profiler for a hot path
 

@@ -69,18 +69,26 @@ debug modes, and the migration path from the deprecated
 | Static / global                       |       ✅        |       —        |
 | Instantiable object                   |       —        |       ✅       |
 | Register listener (`on`)              |       ✅        |       ✅       |
-| One-shot listener (`once`)            |       —        |       ✅       |
+| One-shot listener (`once`)            |       ✅        |       ✅       |
 | Fire (`trigger` / `emit`)             |       ✅        |       ✅       |
 | Variadic arguments                    |    ✅ (varargs) | ✅ (array)     |
 | Stop propagation by returning `false` |       ✅        |       —        |
-| Remove a single listener              |       —        |       ✅       |
-| Remove all listeners                  |       —        |       ✅       |
+| Remove a single listener (`off`)      |       ✅        |       ✅       |
+| Remove all listeners                  |       ✅        |       ✅       |
+| Priority-ordered dispatch             |       ✅        |       ✅       |
 | Simulate mode (skip execution)        |       ✅        |       —        |
 | Debug timing                          |       ✅        |       —        |
+| Reset singleton between tests/jobs    |       ✅        |       n/a      |
 | Implements `EventEmitterInterface`    |       —        |       ✅       |
 
 Pick the facade when you want a single, app-wide hook registry. Pick the
 emitter when you want a plain dependency you can hand to a service.
+
+> **What changed in 2.0?** Priorities are now actually honoured (1.x
+> dispatched in registration order), one-shot listeners are correctly
+> dropped after firing, and the high-level dispatcher gained `once()`,
+> `off()`, `removeAllListeners()`, plus a `reset()` test hook on the
+> facade. Full list: [Migration Guide](Migration-Guide).
 
 ## Package metadata
 

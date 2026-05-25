@@ -4,7 +4,7 @@
 package. It implements
 [`EventEmitterInterface`](API-Reference#interface-eventemitterinterface) and
 exposes a Node.js-style API: `on`, `once`, `emit`, `removeListener`,
-`removeAllListeners`, `listeners`.
+`removeAllListeners`, `listeners`, `clearOnceListeners`.
 
 ```php
 use InitPHP\Events\EventEmitter;
@@ -45,6 +45,7 @@ class EventEmitter implements EventEmitterInterface
 
     public function removeListener(string $event, callable $listener): void;
     public function removeAllListeners(?string $event = null): void;
+    public function clearOnceListeners(?string $event = null): void;
 
     public function listeners(?string $event = null): array;
 }
@@ -64,8 +65,12 @@ $emitter
 
 - `$event` is **case-insensitive** (lowercased internally).
 - `$listener` can be any PHP callable.
-- `$priority` is an integer hint. See
-  [Listeners & Priorities](Listeners-and-Priorities) for behaviour.
+- `$priority` is an integer. Lower values run first. The named
+  constants live on [`Event`](API-Reference#class-initphpeventsevent)
+  (`PRIORITY_HIGH = 10`, `PRIORITY_NORMAL = 100`, `PRIORITY_LOW = 200`)
+  but you can pass the integers directly. See
+  [Listeners & Priorities](Listeners-and-Priorities) for the full
+  ordering contract.
 
 Throws `\InvalidArgumentException` if `$event` is not a string,
 `$listener` is not callable, or `$priority` is not an integer.
@@ -90,14 +95,15 @@ listeners and is fired in the same iteration as them.
 > **Detachment semantic.** All `once` listeners for an event name are
 > cleared **as a group** on the first `emit($name)`, regardless of how
 > many you registered. If you `once` two listeners for the same event,
-> both fire on the first emit, then both are gone. If you mix `on()` and
-> `once()` listeners and call `emit()` while a listener throws or returns
-> early, the `once` group is still cleared — `emit()` does not unwind.
+> both fire on the first emit, then both are gone. If a listener throws
+> the cleanup does not run (the exception propagates out of `emit`
+> immediately); call `clearOnceListeners($event)` yourself if you need
+> the "fire at most once even on exceptions" contract.
 
 ## `emit(string $event, array $arguments = []): void`
 
 Invokes every listener registered for `$event` (both `on` and `once`),
-passing `$arguments` straight through.
+in ascending priority order, passing `$arguments` straight through.
 
 ```php
 $emitter->on('greet', function ($name, $greeting) {
@@ -111,11 +117,23 @@ $emitter->emit('greet', ['World', 'Hello']);
 - **Arguments are passed as an array**, not as varargs. The array is
   unpacked positionally by `call_user_func_array`, so the listener
   signature simply lists the arguments in order.
+- **Listeners fire in priority order.** Lower numeric priority runs
+  first; within the same priority, registration order (FIFO). See
+  [Listeners & Priorities](Listeners-and-Priorities).
 - **Return value is `void`.** Unlike [`Events::trigger()`](Events-Facade),
   `EventEmitter::emit()` ignores whatever listeners return — there is no
   short-circuit on `false`.
+- **One-shot listeners are dropped after the call.** This is the only
+  cleanup `emit()` performs. If you need to drop one-shots without
+  firing them first, call [`clearOnceListeners()`](#clearoncelistenersstring-event--null-void).
 - If `$event` is not a string or `$arguments` is not an array,
   `\InvalidArgumentException` is thrown.
+
+> **Heads-up for upgraders.** The 1.x line of the standalone
+> `initphp/event-emitter` package had a bug in `emit()` that silently
+> ran *no* listeners. That is fixed in `initphp/events:^2.0`. If your
+> 1.x code had `emit()` calls that quietly never invoked anything,
+> they will now actually fire — see [Migration Guide](Migration-Guide).
 
 ## `removeListener(string $event, callable $listener): void`
 
@@ -153,17 +171,40 @@ $emitter->removeAllListeners();                // everything
 Useful between test cases, or when you tear down a subsystem and want to
 ensure no stale handlers survive.
 
+## `clearOnceListeners(?string $event = null): void`
+
+Drops one-shot listeners **without invoking them**. With an event name,
+clears only that event's once-listeners; with `null`, clears every
+one-shot listener across every event. Regular `on()` listeners are
+never touched.
+
+```php
+$emitter->once('boot', $listener);
+$emitter->clearOnceListeners('boot');     // dropped without firing
+```
+
+This is mostly used internally by higher-level dispatchers (the
+[`Events`](Events-Facade) facade's `trigger()` uses it in a `try/finally`
+block to honour the once-contract even when the chain is halted by a
+`false` return). Application code rarely needs it directly.
+
+Throws `\InvalidArgumentException` if `$event` is provided but is not
+a string.
+
 ## `listeners(?string $event = null): array`
 
-Returns the flat list of listeners currently registered.
+Returns the listeners currently registered for `$event`, already merged
+across both the regular and one-shot registries and **sorted by
+priority** (lower numeric value first; FIFO within a priority bucket).
 
 - `listeners('user.registered')` → listeners for that one event.
-- `listeners()` (no argument) → listeners for **every** registered event,
-  concatenated into one array.
+- `listeners()` (no argument) → listeners for **every** registered
+  event, concatenated into one array.
 
 ```php
 foreach ($emitter->listeners('user.registered') as $callable) {
-    // each $callable is exactly the value you registered
+    // each $callable is exactly the value you registered;
+    // iteration order matches the order emit() would invoke them.
 }
 ```
 

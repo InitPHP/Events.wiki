@@ -13,8 +13,15 @@ whichever fits how you want to structure your code.
 | --- | --- |
 | One global registry, used statically from anywhere | [`Events` facade](Events-Facade) |
 | A plain object you can construct, inject, and pass around | [`EventEmitter`](EventEmitter) |
-| One-shot listeners (`once`) or fine-grained removal | [`EventEmitter`](EventEmitter) |
 | Stop a chain mid-way by returning `false` | [`Events` facade](Events-Facade) |
+| Simulate / debug instrumentation | [`Events` facade](Events-Facade) |
+| Plain `emit()` with no short-circuit, no global state | [`EventEmitter`](EventEmitter) |
+
+Both APIs support `once()` (one-shot listeners), `off()` /
+`removeListener()` (remove a specific listener), and
+`removeAllListeners()` (wipe one event or every event). Pick the API
+based on the *first three rows* of the table; the lifecycle controls
+are on both.
 
 You can use both side-by-side in the same project; they do **not** share a
 listener registry, which is by design.
@@ -99,8 +106,9 @@ $emitter->emit('user.registered', [['email' => 'jane@example.com'], 'web']);
 
 ## Multiple listeners on one event
 
-You can attach as many listeners to a name as you like. They are invoked in
-**registration order**:
+You can attach as many listeners to a name as you like. By default they
+share the same priority (`PRIORITY_NORMAL` = 100) and fire in
+**registration order** within that bucket:
 
 ```php
 use InitPHP\Events\Events;
@@ -118,7 +126,18 @@ mail: jane@x
 queue: 42
 ```
 
-Want to influence ordering? See [Listeners & Priorities](Listeners-and-Priorities).
+Pass an explicit priority to override the order. **Lower numeric value
+runs first**, regardless of when each listener was registered:
+
+```php
+Events::on('order.placed', fn () => print("late\n"),  Events::PRIORITY_LOW);   // 200
+Events::on('order.placed', fn () => print("first\n"), Events::PRIORITY_HIGH);  // 10
+Events::trigger('order.placed', ['id' => 42]);
+// → first
+// → late
+```
+
+Full ordering contract: [Listeners & Priorities](Listeners-and-Priorities).
 
 ## Stopping the chain
 
@@ -136,19 +155,49 @@ if (Events::trigger('save') === false) {
 
 Details and patterns: [Stopping Propagation](Stopping-Propagation).
 
-## One-shot listeners (`EventEmitter` only)
+## One-shot listeners
+
+Both APIs expose `once()` — the listener fires at most once and is
+discarded after the next dispatch (even if the chain was stopped by a
+`false` return, or a listener threw).
+
+```php
+use InitPHP\Events\Events;
+
+Events::once('payment.captured', function ($amount) {
+    echo "first capture: {$amount}\n";
+});
+
+Events::trigger('payment.captured', 100);  // → "first capture: 100"
+Events::trigger('payment.captured', 200);  // → (nothing — once fires once)
+```
+
+Or, on the low-level emitter:
 
 ```php
 use InitPHP\Events\EventEmitter;
 
 $emitter = new EventEmitter();
+$emitter->once('payment.captured', function ($amount) { /* … */ });
+$emitter->emit('payment.captured', [100]);
+$emitter->emit('payment.captured', [200]);
+```
 
-$emitter->once('payment.captured', function ($amount) {
-    echo "first capture: {$amount}\n";
-});
+## Removing listeners
 
-$emitter->emit('payment.captured', [100]); // → "first capture: 100"
-$emitter->emit('payment.captured', [200]); // → (nothing — once fires once)
+`off()` (facade / `Event`) and `removeListener()` (low-level) drop a
+specific callable; `removeAllListeners(?string)` wipes one event or
+every event. Listener identity is strict — keep a reference to the
+closure you want to remove.
+
+```php
+$audit = function (array $order) { /* … */ };
+
+Events::on('order.placed', $audit);
+Events::off('order.placed', $audit);
+
+Events::removeAllListeners('order.placed');   // one event
+Events::removeAllListeners();                 // every event
 ```
 
 ## What's next?

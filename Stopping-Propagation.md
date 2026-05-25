@@ -8,7 +8,9 @@ equivalent on `EventEmitter::emit()`.
 ## The contract — `Events::trigger()`
 
 `Events::trigger($name, ...$args)` walks its listener list in
-registration order. After each call it inspects the return value:
+**priority order** (lower numeric priority first; FIFO within a
+priority bucket — see [Listeners & Priorities](Listeners-and-Priorities)).
+After each call it inspects the return value:
 
 - If the listener returned `false` (strict comparison, `=== false`),
   iteration **stops immediately** and `trigger()` returns `false`.
@@ -178,6 +180,11 @@ Each handler returns truthy/null in the normal case and explicit
   `trigger()` call is done. There is no exception to catch, no buffer
   to drain. If you need to know which listener vetoed, do it from
   inside the listener (log, set a flag, etc.) before returning.
+- **`once()` listeners are still cleaned up.** If the chain halts at
+  a listener earlier than a queued `once()` listener, the once-listener
+  is *still dropped* after the trigger — the contract is "fire at most
+  once", not "fire exactly once". `Event::trigger()` does this cleanup
+  in a `try/finally` block, so it happens on exceptions too.
 
 ## See also
 

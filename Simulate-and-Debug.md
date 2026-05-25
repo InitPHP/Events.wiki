@@ -61,19 +61,34 @@ Events::trigger('mailout'); // now actually sends — $emails == 1
 
 Simulate is **global** state on the singleton facade. Forgetting to
 `setSimulate(false)` after a test will silently disable every following
-`trigger()` in the same process. In test suites, reset it in `tearDown`:
+`trigger()` in the same process. In test suites, the cleanest fix is
+`Events::reset()` in `setUp()` / `tearDown()` — that drops the
+singleton entirely, including the simulate/debug flags *and* every
+registered listener:
+
+```php
+protected function setUp(): void
+{
+    \InitPHP\Events\Events::reset();
+}
+
+protected function tearDown(): void
+{
+    \InitPHP\Events\Events::reset();
+}
+```
+
+If you prefer to keep the listeners around between tests but reset
+just the flags, the explicit setters still work:
 
 ```php
 protected function tearDown(): void
 {
     \InitPHP\Events\Events::setSimulate(false);
     \InitPHP\Events\Events::setDebugMode(false);
+    \InitPHP\Events\Events::clearDebug();
 }
 ```
-
-If you find yourself toggling simulate frequently, consider using a
-fresh [`EventEmitter`](EventEmitter) per test instead — it has no global
-state to leak.
 
 ## Debug mode
 
@@ -89,8 +104,8 @@ record to an internal array:
 ```
 
 You retrieve the records with `Events::getDebug()`. The array
-accumulates across every `trigger()` call until the process ends; there
-is no built-in reset.
+accumulates across every `trigger()` call until the process ends or
+you call `Events::clearDebug()`.
 
 ```php
 use InitPHP\Events\Events;
@@ -142,15 +157,25 @@ without actually executing them.
 
 ### Trimming the buffer
 
-`getDebug()` returns the live array. There is no `clearDebug()`. If you
-want to reset between phases:
+`getDebug()` returns a copy of the live array. To reset it between
+phases, call `Events::clearDebug()`:
 
-- Snapshot once at the end of a job and discard the singleton (in CLI,
-  the process simply exits).
-- In a long-running worker, manually `Events::setDebugMode(false)` to
-  stop accumulating, or accept the memory cost.
+```php
+Events::setDebugMode(true);
+// … run phase 1 …
+$phase1 = Events::getDebug();
+Events::clearDebug();
 
-If you need fine-grained control, build your own profiling listener on
+// … run phase 2 …
+$phase2 = Events::getDebug();
+```
+
+`clearDebug()` returns the shared `Event` instance, so it is chainable.
+In a long-running worker you can also call `Events::reset()` at the
+boundary of each job to drop the singleton entirely — that wipes the
+debug log along with every registered listener.
+
+If you need finer-grained control, build your own profiling listener on
 top of the [`EventEmitter`](EventEmitter) — `microtime(true)` plus an
 array is the entire mechanism.
 

@@ -116,14 +116,24 @@ paths before deploying. See [Migration Guide](Migration-Guide).
 
 ## "Listeners run in the wrong order despite my `$priority`"
 
-That is the current implementation behaviour: priorities are accepted
-but listeners fire in **registration order**. The detailed discussion
-is in [Listeners & Priorities](Listeners-and-Priorities#ordering-registration-order-is-the-only-guaranteed-order).
+If you are on `initphp/events:^2.0`, this should not happen — the
+dispatcher honours priority order (lower numeric value runs first;
+within a priority bucket, registration order). Check:
 
-The pragmatic fix is to **register listeners in the order you want them
-to run**. The `Events::PRIORITY_*` constants still document intent, and
-keeping their semantics correct in your code costs nothing if a future
-release starts honouring them.
+1. **Are you actually on 2.0?** `composer show initphp/events`. The
+   priority bug was in 1.x.
+2. **Are your priorities really different?** Listeners that share a
+   priority run in registration order; if both are `PRIORITY_NORMAL`,
+   the one registered first wins.
+3. **Is the listener you're staring at attached to a different event
+   name (case-folded differently)?** See the "event names matched"
+   section above.
+
+If you are still on 1.x and seeing registration-order behaviour, that
+*was* the 1.x bug. Upgrade to 2.0; see
+[Migration Guide](Migration-Guide).
+
+Full ordering contract: [Listeners & Priorities](Listeners-and-Priorities).
 
 ## "I can't remove an anonymous listener"
 
@@ -151,13 +161,17 @@ or an invokable object) — those are easier to pass back later.
 
 ## "`Events::getDebug()` returns a huge array in a long-running worker"
 
-Debug mode accumulates one row per listener invocation, forever. There
-is no public clear method. Either:
+Debug mode accumulates one row per listener invocation. Either:
 
-1. Disable debug mode (`Events::setDebugMode(false)`) when you no
+1. Call `Events::clearDebug()` at the boundary of each job/request to
+   empty the log without disabling debug mode.
+2. Call `Events::reset()` at the same boundary to drop the singleton
+   entirely (clears the debug log, the simulate / debug flags, and
+   every registered listener — re-register on the next iteration).
+3. Disable debug mode (`Events::setDebugMode(false)`) when you no
    longer need it. Subsequent triggers stop adding rows; existing rows
-   stay until the process exits.
-2. Use the [`EventEmitter`](EventEmitter) and roll a tiny profiler of
+   stay until you `clearDebug()`/`reset()` or the process exits.
+4. Use the [`EventEmitter`](EventEmitter) and roll a tiny profiler of
    your own — `microtime(true)` plus an array — with whatever
    retention policy you need.
 
@@ -179,24 +193,38 @@ probably not loading `aliases.php` — re-run `composer dump-autoload`.
 
 ## "I want to reset everything between tests"
 
-There is no `Events::reset()`. Options:
+Call `Events::reset()` in `setUp()` (and/or `tearDown()`). It drops the
+shared singleton entirely — listeners, simulate / debug flags, and the
+debug log all go with it; the next facade call rebuilds a fresh
+`Event` instance.
 
-1. Instantiate a fresh `EventEmitter` per test instead of using the
-   facade.
-2. Reset the global modes you toggle in `tearDown`:
+```php
+final class MyTest extends \PHPUnit\Framework\TestCase
+{
+    protected function setUp(): void
+    {
+        Events::reset();
+    }
 
-   ```php
-   protected function tearDown(): void
-   {
-       Events::setSimulate(false);
-       Events::setDebugMode(false);
-       // Listeners cannot be cleared from the facade.
-   }
-   ```
+    protected function tearDown(): void
+    {
+        Events::reset();
+    }
+}
+```
 
-3. If you must clear facade listeners in a single process, the simplest
-   workaround is to *avoid registering them* during tests — guard your
-   registration site with an environment check.
+Other tools in the same family:
+
+- `Events::setInstance($preconfigured)` — inject a dispatcher with
+  flags already set, instead of toggling them at the start of every
+  test.
+- `Events::removeAllListeners()` — drop listeners without dropping the
+  flags/debug log.
+- `Events::clearDebug()` — empty the debug log only.
+
+If you would rather avoid the static facade entirely in tests,
+instantiate `new Event()` (or `new EventEmitter()`) per test — neither
+keeps any global state.
 
 ## Still stuck?
 

@@ -11,36 +11,53 @@ the linked reference pages.
 | | `Events` facade | `EventEmitter` |
 | --- | --- | --- |
 | Registry | one global, shared | one per instance |
-| `on()` returns | `void` | `$this` (fluent) |
-| `once()` available | — | ✅ |
+| `on()` returns | the shared `Event` (chainable) | `$this` (chainable) |
+| `once()` available | ✅ | ✅ |
 | Stops chain on `false` return | ✅ | — |
 | Arguments | varargs | array |
 | Simulate / debug mode | ✅ | — |
-| Removal API | — | ✅ |
+| Removal API (`off` / `removeAllListeners`) | ✅ | ✅ |
+| Reset between tests/jobs | `Events::reset()` | new instance |
 
 See [`Events` facade](Events-Facade) vs [`EventEmitter`](EventEmitter)
 for the full comparison.
 
 ## Which one should I use?
 
-- Use **`Events`** when you want WordPress-style global hooks and
-  ergonomic varargs at the call site.
-- Use **`EventEmitter`** when you want testability, `once()` listeners,
-  fine-grained removal, or a bus you can pass through your DI
-  container.
+- Use **`Events`** when you want WordPress-style global hooks,
+  ergonomic varargs at the call site, and the optional simulate /
+  debug instrumentation.
+- Use **`EventEmitter`** when you want a plain object you can build
+  per-request, dependency-inject, or hand to a service — without
+  reaching for global state.
+
+`once()`, `off()`, and `removeAllListeners()` exist on both APIs, so
+they are not a reason to pick one over the other.
 
 You can use both side-by-side — they do not share state.
 
 ## Do priorities actually re-order listeners?
 
-In the current implementation, **no** — listeners execute in
-registration order, regardless of the `$priority` value passed. The
-`Events::PRIORITY_HIGH` / `PRIORITY_NORMAL` / `PRIORITY_LOW` constants
-exist as public, semantic shorthands and may be honoured in a future
-release. For now, register listeners in the order you want them to
-fire.
+**Yes.** Listeners with a lower numeric priority fire first; within
+the same priority bucket, registration order (FIFO) wins. The named
+constants are aliases for integers:
 
-Background: [Listeners & Priorities](Listeners-and-Priorities#ordering-registration-order-is-the-only-guaranteed-order).
+- `PRIORITY_HIGH = 10` — runs first
+- `PRIORITY_NORMAL = 100` — default
+- `PRIORITY_LOW = 200` — runs last
+
+```php
+Events::on('e', fn() => print("late\n"),  Events::PRIORITY_LOW);
+Events::on('e', fn() => print("first\n"), Events::PRIORITY_HIGH);
+Events::trigger('e');
+// → first
+// → late
+```
+
+> 1.x had a bug that silently ignored `$priority` and dispatched in
+> registration order. That is fixed in 2.0 — see
+> [Listeners & Priorities](Listeners-and-Priorities) and the
+> [Migration Guide](Migration-Guide).
 
 ## Are event names case-sensitive?
 
@@ -113,9 +130,11 @@ instance unless your runtime serialises access.
 
 ## What PHP versions are supported?
 
-The 2.x line targets **PHP 5.6+**, but everything works on modern
-PHP (tested through 8.x in CI). The 1.x line was tied to PHP 7.x; the
-README in the legacy `initphp/event-emitter` repo claimed 5.4+.
+The 2.x line targets **PHP 5.6+**, and the runtime contract is verified
+in CI (PHP 5.6 / 7.0 / 7.1 / 7.2 are linted to make sure the source
+parses; PHP 7.3 / 7.4 / 8.0 / 8.1 / 8.2 / 8.3 / 8.4 run the full
+PHPUnit suite). The 1.x line was tied to PHP 7.x; the README in the
+legacy `initphp/event-emitter` repo claimed 5.4+.
 
 ## Is this still maintained?
 
@@ -138,16 +157,18 @@ broader conversation go in Discussions.
 
 ## Is there a way to list all registered events?
 
-Yes, on `EventEmitter`:
+Yes. On the low-level emitter directly, or on the facade via
+`Events::getEmitter()`:
 
 ```php
-$bus->listeners();             // every listener across every event
-$bus->listeners('user.login'); // just that event
+$bus->listeners();                                 // every listener across every event
+$bus->listeners('user.login');                     // just that event
+
+Events::getEmitter()->listeners('user.login');     // same, via the facade
 ```
 
-The [`Events` facade](Events-Facade) does not expose this — but you can
-reach into it during debugging via `Reflection`, or use `EventEmitter`
-when introspection matters.
+The returned array is already merged across both the regular and
+one-shot registries and sorted in dispatch order (priority + FIFO).
 
 ## See also
 
