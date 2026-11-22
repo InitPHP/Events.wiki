@@ -8,6 +8,7 @@
 - [`Events` facade](Events-Facade)
 - [`EventEmitter`](EventEmitter)
 - [Listeners & Priorities](Listeners-and-Priorities)
+- [Once-Listeners & Removal](Once-and-Removal)
 - [Stopping Propagation](Stopping-Propagation)
 - [Simulate & Debug Mode](Simulate-and-Debug)
 

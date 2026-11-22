@@ -102,26 +102,27 @@ shape check:
 
 Fix the call site; there is no global toggle to weaken these checks.
 
-## "`emit()` runs nothing on a freshly-installed 2.0"
+## "`emit()` fires listeners that were silent before the upgrade"
 
-If you upgraded from `initphp/event-emitter:^1.0` and now your
+If you upgraded from `initphp/event-emitter` tag `1.0` and now your
 `emit()` calls fire listeners that previously seemed silent, that is
-**expected**: the 1.x line of the standalone package shipped with a bug
+**expected**: tag `1.0` of the standalone package shipped with a bug
 where the entire listeners array (rather than each listener) was passed
-to `call_user_func_array`, so listeners never ran. The bug is fixed in
-`initphp/events:^2.0`.
+to `call_user_func_array`, so listeners never ran. The bug was fixed in
+`initphp/event-emitter` `1.0.1` and is not present in any `initphp/events`
+release.
 
 If your old code relied on listeners *not* firing, audit those code
 paths before deploying. See [Migration Guide](Migration-Guide).
 
 ## "Listeners run in the wrong order despite my `$priority`"
 
-If you are on `initphp/events:^2.0`, this should not happen — the
+If you are on `initphp/events` 2.1.0 or later, this should not happen — the
 dispatcher honours priority order (lower numeric value runs first;
 within a priority bucket, registration order). Check:
 
-1. **Are you actually on 2.0?** `composer show initphp/events`. The
-   priority bug was in 1.x.
+1. **Are you actually on 2.1.0 or later?** `composer show initphp/events`.
+   The priority bug was in every earlier release (1.x and 2.0.0).
 2. **Are your priorities really different?** Listeners that share a
    priority run in registration order; if both are `PRIORITY_NORMAL`,
    the one registered first wins.
@@ -129,8 +130,8 @@ within a priority bucket, registration order). Check:
    name (case-folded differently)?** See the "event names matched"
    section above.
 
-If you are still on 1.x and seeing registration-order behaviour, that
-*was* the 1.x bug. Upgrade to 2.0; see
+If you are still on a release before 2.1.0 and seeing registration-order
+behaviour, that *was* the bug. Upgrade to 2.1.0 or later; see
 [Migration Guide](Migration-Guide).
 
 Full ordering contract: [Listeners & Priorities](Listeners-and-Priorities).

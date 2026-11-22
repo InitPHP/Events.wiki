@@ -152,21 +152,34 @@ time. So a `once` registered at `PRIORITY_HIGH` runs before a regular
 listener at `PRIORITY_NORMAL`, and is dropped after firing (or after
 the chain halts — the once-contract is "fire at most once").
 
-See [Once-listeners, removal & cleanup](Stopping-Propagation) (and the
-[`Events` facade](Events-Facade#eventsoncestring-name-callable-callback-int-priority--priority_normal)
-page) for the full once-contract.
+```php
+use InitPHP\Events\Event;
 
-### Pre-2.0 caveat
+$dispatcher = new Event();
 
-The 1.x line of this package had a bug: `EventEmitter::listeners()`
-applied `ksort()` to the wrong array level, so listeners ran in
-**registration order** regardless of their `$priority`. The bug is
-fixed in 2.0; the ordering described above is the contract from now on.
+$dispatcher
+    ->on('e',   function () { echo "reg-100\n"; }, 100)
+    ->once('e', function () { echo "once-50\n"; }, 50)
+    ->on('e',   function () { echo "reg-200\n"; }, 200);
 
-If your 1.x code happened to register listeners in ascending priority
+$dispatcher->trigger('e');   // once-50, reg-100, reg-200
+$dispatcher->trigger('e');   // reg-100, reg-200
+```
+
+See [Once-Listeners & Removal](Once-and-Removal) for the full once-contract.
+
+### Pre-2.1 caveat
+
+Releases before 2.1.0 (the 1.x line and 2.0.0) had a bug:
+`EventEmitter::listeners()` applied `ksort()` to the wrong array level, so
+listeners ran in **registration order** regardless of their `$priority`. The
+bug is fixed in 2.1.0; the ordering described above is the contract from now
+on.
+
+If your code happened to register listeners in ascending priority
 order (the obvious style), the visible behaviour does not change in
-2.0. If you registered them in some other order, you'll see the order
-flip. Full details in the [Migration Guide](Migration-Guide#step-2--listeners-now-run-in-priority-order).
+2.1.0. If you registered them in some other order, you'll see the order
+flip. Full details in the [Migration Guide](Migration-Guide#step-2--listeners-now-run-in-priority-order-210).
 
 ## Duplicate listeners
 
@@ -183,9 +196,11 @@ Events::trigger('clock');
 //   tick
 ```
 
-`Events::off()` / `EventEmitter::removeListener()` removes **all**
-instances of that callable across every priority slot in which it was
-registered.
+`Events::off()` / `EventEmitter::removeListener()` removes **one**
+occurrence of that callable from **each priority slot** in which it was
+registered. If the same callable was registered twice at the *same*
+priority, a single call removes only one of the two — see
+[Once-Listeners & Removal](Once-and-Removal#off--remove-a-specific-listener).
 
 ## See also
 
@@ -195,4 +210,4 @@ registered.
   the two APIs that expose this behaviour.
 - [API Reference](API-Reference) — exact method signatures and
   exceptions.
-- [Migration Guide](Migration-Guide) — what changed between 1.x and 2.0.
+- [Migration Guide](Migration-Guide) — what changed between 1.x and 2.x.

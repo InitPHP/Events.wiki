@@ -54,8 +54,8 @@ Events::trigger('e');
 // → late
 ```
 
-> 1.x had a bug that silently ignored `$priority` and dispatched in
-> registration order. That is fixed in 2.0 — see
+> Releases before 2.1.0 had a bug that silently ignored `$priority` and
+> dispatched in registration order. That is fixed in 2.1.0 — see
 > [Listeners & Priorities](Listeners-and-Priorities) and the
 > [Migration Guide](Migration-Guide).
 
@@ -91,28 +91,34 @@ for the patterns that work there.
 
 ## Can a listener mutate the event payload?
 
-Yes — pass the payload by reference if it is an array or object, and
-mutate it in place:
+Yes, if the payload is an **object**. Objects are passed by handle in PHP, so a
+mutation inside the listener is visible to the caller. An `ArrayObject` gives
+array-style access:
 
 ```php
-Events::on('user.before_save', function (array &$user) {
+Events::on('user.before_save', function (ArrayObject $user) {
     $user['email'] = strtolower($user['email']);
 });
 
-$user = ['email' => 'JANE@example.com'];
+$user = new ArrayObject(['email' => 'JANE@example.com']);
 Events::trigger('user.before_save', $user);
 
 echo $user['email']; // jane@example.com
 ```
 
-Objects are passed by handle in PHP — mutations propagate without any
-ampersand.
+A plain array **cannot** be mutated through `Events::trigger()`. The variadic
+`...$arguments` are collected by value, so a listener that declares
+`array &$user` receives a copy and PHP raises a warning (`Argument #1 ($user)
+must be passed by reference, value given`). The low-level
+`EventEmitter::emit()` can pass references if you put one in the arguments
+array: `$bus->emit('e', [&$value])`.
 
 ## Can the same callable be registered twice?
 
 Yes. It will fire twice. Re-registering does not deduplicate.
-`EventEmitter::removeListener()` removes **all** instances of that
-callable in one call.
+`EventEmitter::removeListener()` removes one occurrence per priority slot, so
+two registrations at the same priority need two calls — see
+[Once-Listeners & Removal](Once-and-Removal#off--remove-a-specific-listener).
 
 ## Does this package implement a PSR?
 
@@ -130,11 +136,10 @@ instance unless your runtime serialises access.
 
 ## What PHP versions are supported?
 
-The 2.x line targets **PHP 5.6+**, and the runtime contract is verified
-in CI (PHP 5.6 / 7.0 / 7.1 / 7.2 are linted to make sure the source
-parses; PHP 7.3 / 7.4 / 8.0 / 8.1 / 8.2 / 8.3 / 8.4 run the full
-PHPUnit suite). The 1.x line was tied to PHP 7.x; the README in the
-legacy `initphp/event-emitter` repo claimed 5.4+.
+Version 3.0.0 and later require **PHP 8.2+**, and CI runs the full PHPUnit
+suite on PHP 8.2, 8.3, 8.4 and 8.5. Releases up to and including 2.1.0 declared
+`php >=5.6`; if you are on an older PHP, lock to `^2.1` (see
+[Installation](Installation#composer-constraint-examples)).
 
 ## Is this still maintained?
 

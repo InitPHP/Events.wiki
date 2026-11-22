@@ -4,6 +4,10 @@ Complete reference for every public class, interface, method, and
 constant exported by `initphp/events`. Companion narrative pages are
 linked where useful.
 
+> Signatures are shown with their documented types. The source keeps untyped
+> declarations (for example `on($event, $listener, $priority = 100)`) and
+> enforces the types at runtime with `\InvalidArgumentException`.
+
 - Namespace: `InitPHP\Events\*`
 - Composer package: [`initphp/events`](https://packagist.org/packages/initphp/events)
 - Source tree: [`src/`](https://github.com/InitPHP/Events/tree/main/src)
@@ -246,11 +250,11 @@ Arguments are unpacked positionally by `call_user_func_array`. Throws
 `\InvalidArgumentException` if `$event` is not a string or
 `$arguments` is not an array.
 
-One-shot listeners for `$event` are removed after the call (only when
-the call completes normally — exceptions propagate immediately without
-the cleanup). Higher-level dispatchers that need "fire at most once
-even on exception" semantics should call `clearOnceListeners($event)`
-in their own `try/finally` block (see how `Event::trigger()` does it).
+One-shot listeners for `$event` are removed just before the listeners are
+invoked, so they are gone even if a listener throws. Dispatchers built on top
+of `listeners()` that run the listeners themselves (as `Event::trigger()`
+does) should call `clearOnceListeners($event)` in a `try/finally` block to
+keep the same guarantee.
 
 Returns `void`. Does **not** short-circuit on listeners returning
 `false` — use the [`Events` facade](Events-Facade) if you need that
@@ -259,9 +263,11 @@ contract.
 ### `removeListener(string $event, callable $listener): void`
 
 Removes a specific listener from both the `on` and `once` queues for
-`$event`. Matching uses strict equality (`===`); two distinct closure
-objects with identical bodies are not equal. Throws on type mismatch.
-No-op if the listener is not found.
+`$event`. Matching uses strict equality (`===`): two distinct closure
+objects with identical bodies are not equal (this includes closures built
+with the first-class callable syntax), while function-name strings and
+`[$object, 'method']` pairs match by value. One occurrence is removed per
+priority slot. Throws on type mismatch. No-op if the listener is not found.
 
 ### `removeAllListeners(?string $event = null): void`
 
@@ -317,10 +323,9 @@ interface EventEmitterInterface
 }
 ```
 
-> The interface keeps PHP 5.6-compatible signatures (no scalar type
-> hints, no return types) so it can be implemented on every supported
-> PHP version. The concrete `EventEmitter` adds the same type contracts
-> at runtime via internal guards.
+> The interface keeps untyped signatures (no scalar type hints, no return
+> types), as in earlier releases. The concrete `EventEmitter` enforces the
+> type contracts at runtime via internal guards.
 
 Use this type-hint in code that should accept either the bundled
 `EventEmitter` or your own implementation:
@@ -332,7 +337,7 @@ final class OrderService
 }
 ```
 
-> `clearOnceListeners()` was added in 2.0. If you ship your own
+> `clearOnceListeners()` was added in 2.1.0. If you ship your own
 > implementation of this interface, you must add this method — see
 > [Migration Guide](Migration-Guide).
 
@@ -380,8 +385,8 @@ Listeners themselves can throw anything; the package does not catch
 listener exceptions — they propagate out of `trigger()` / `emit()` to
 the caller. `Event::trigger()` runs its one-shot cleanup in a
 `try/finally`, so a throwing listener still leaves the once-registry
-in a clean state. `EventEmitter::emit()` does **not** — its
-once-cleanup runs only on normal completion.
+in a clean state. `EventEmitter::emit()` removes the one-shot listeners
+before invoking the listeners, so it leaves the registry clean as well.
 
 ## See also
 
@@ -395,5 +400,7 @@ once-cleanup runs only on normal completion.
 - [Stopping Propagation](Stopping-Propagation) — the `return false`
   contract on `Events::trigger()`.
 - [Simulate & Debug Mode](Simulate-and-Debug) — testing and timing.
-- [Migration Guide](Migration-Guide) — what changed in 2.0 and what
+- [Once-Listeners & Removal](Once-and-Removal) — the lifecycle controls
+  in one place.
+- [Migration Guide](Migration-Guide) — what changed in 2.x and what
   to do about it.

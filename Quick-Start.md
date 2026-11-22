@@ -26,6 +26,20 @@ are on both.
 You can use both side-by-side in the same project; they do **not** share a
 listener registry, which is by design.
 
+### Three classes, three layers
+
+Behind the two APIs sit three classes. They are layers, not alternatives:
+pick the highest one that fits and you get everything below it for free.
+
+| Class | Use when… |
+| --- | --- |
+| `InitPHP\Events\Events` | You want application-wide hooks and the convenience of a static facade outweighs the cost of shared global state. |
+| `InitPHP\Events\Event` | You want a dispatcher you instantiate, own, and pass around — easier to scope and to test. |
+| `InitPHP\Events\EventEmitter` | You want the smallest possible primitive: plain `on` / `once` / `emit`, no simulate, no debug, no short-circuit on `false`. Library authors usually want this. |
+
+`Events` forwards every static call to one lazily-built `Event` instance, and
+`Event` is built on top of `EventEmitter`.
+
 ## Three-line example — `Events` facade
 
 ```php
@@ -79,6 +93,31 @@ Note the argument-passing convention:
 This difference is intentional — see [Events Facade](Events-Facade) and
 [EventEmitter](EventEmitter) for the rationale.
 
+## Owning your dispatcher with `Event`
+
+If you would rather not lean on the static facade — for example because you
+want one dispatcher per request — use `Event` directly. It has the same
+surface as the facade, minus the global state:
+
+```php
+use InitPHP\Events\Event;
+
+$dispatcher = new Event();
+
+$dispatcher
+    ->on('user.registered', function ($user): void {
+        sendWelcomeEmail($user);
+    })
+    ->on('user.registered', function ($user): void {
+        trackSignup($user);
+    }, Event::PRIORITY_LOW);
+
+$dispatcher->trigger('user.registered', $user);
+```
+
+The choice between `Events` and `Event` is about scope and testability, not
+features. See [`Events` facade](Events-Facade#own-your-dispatcher-with-event).
+
 ## Passing arguments
 
 Any number of arguments can flow from the trigger site to every listener:
@@ -101,7 +140,8 @@ The same flow via `EventEmitter`:
 
 ```php
 $emitter->on('user.registered', function (array $user, string $source) { /* … */ });
-$emitter->emit('user.registered', [['email' => 'jane@example.com'], 'web']);
+$user = ['email' => 'jane@example.com'];
+$emitter->emit('user.registered', [$user, 'web']);
 ```
 
 ## Multiple listeners on one event
@@ -188,7 +228,8 @@ $emitter->emit('payment.captured', [200]);
 `off()` (facade / `Event`) and `removeListener()` (low-level) drop a
 specific callable; `removeAllListeners(?string)` wipes one event or
 every event. Listener identity is strict — keep a reference to the
-closure you want to remove.
+closure you want to remove. The full lifecycle contract is in
+[Once-Listeners & Removal](Once-and-Removal).
 
 ```php
 $audit = function (array $order) { /* … */ };

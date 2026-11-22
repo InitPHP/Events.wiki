@@ -100,8 +100,9 @@ Events::on('user.registered', function (array $user) {
 > **Ordering.** Listeners are dispatched in ascending numeric priority
 > order; within the same priority, in registration order (FIFO). The
 > full contract lives at [Listeners & Priorities](Listeners-and-Priorities).
-> Priorities were silently ignored in 1.x; this is fixed in 2.0 and is
-> a behaviour change — see the [Migration Guide](Migration-Guide).
+> Priorities were silently ignored before 2.1.0 (listeners ran in
+> registration order); this is fixed in 2.1.0 and is a behaviour change —
+> see the [Migration Guide](Migration-Guide).
 
 ## `Events::once(string $name, callable $callback, int $priority = PRIORITY_NORMAL)`
 
@@ -295,6 +296,50 @@ final class MyTest extends \PHPUnit\Framework\TestCase
     {
         Events::reset();
     }
+}
+```
+
+## When the facade is the wrong choice
+
+- You need several dispatchers (one per tenant, one per long-running
+  worker, one per HTTP request in a long-lived process). The facade serves
+  one shared instance, period.
+- You test heavily and shared global state hurts. `Events::reset()` and
+  `Events::setInstance()` keep tests honest, but the friction is real.
+- You are a library author. Do not make your consumers reach into a
+  facade — accept an `Event` or an `EventEmitterInterface` in your
+  constructor and let the caller decide.
+
+## Own your dispatcher with `Event`
+
+`Event` is the class the facade forwards to, and you can instantiate it
+yourself. It has the same surface as the facade (`on`, `once`, `off`,
+`removeAllListeners`, `trigger`, simulate and debug controls,
+`getEmitter()`), and every setter is chainable:
+
+```php
+use InitPHP\Events\Event;
+
+$dispatcher = new Event();
+
+$dispatcher
+    ->on('boot', function () { echo "normal\n"; })
+    ->on('boot', function () { echo "late\n"; }, Event::PRIORITY_LOW);
+
+$dispatcher->trigger('boot');
+```
+
+In a long-running worker, the facade keeps listeners between jobs. Either
+call `Events::reset()` at the boundary of each job, or — more robust,
+because the boundary is explicit — create a fresh `Event` per job:
+
+```php
+while ($job = $queue->reserve()) {
+    $events = new \InitPHP\Events\Event();
+
+    JobHandlers::register($events, $job);   // per-job listeners
+
+    handle($job, $events);
 }
 ```
 

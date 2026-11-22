@@ -6,7 +6,7 @@
 
 | Requirement | Notes |
 | --- | --- |
-| PHP `>= 5.6` | The library ships pure PHP and uses only `microtime`, `call_user_func_array`, `array_*` and a handful of other built-ins available since 5.x. |
+| PHP `^8.2` | Required by the package (`composer.json`). The library is plain PHP and uses only built-in functions such as `microtime`, `call_user_func_array` and `array_*`. |
 | Composer | Any reasonably recent version. |
 
 No PHP extensions, no third-party dependencies, no autoloading magic beyond
@@ -54,8 +54,8 @@ ready to use. Continue to [Quick Start](Quick-Start).
 
 The library follows [SemVer](https://semver.org/). Major versions can
 introduce breaking changes (see the [Migration Guide](Migration-Guide) for
-the 1.x → 2.x notes). Minor and patch releases keep the public surface
-backwards-compatible.
+the 1.x → 2.x notes and the PHP 8.2 requirement). Minor and patch releases keep
+the public surface backwards-compatible.
 
 ```bash
 composer update initphp/events
@@ -66,23 +66,27 @@ composer update initphp/events
 ```json
 {
     "require": {
-        "initphp/events": "^2.0"
+        "initphp/events": "^3.0"
     }
 }
 ```
 
-If you are still on PHP 5.6/7.x and want to lock to a 1.x line, use:
+If you are on a PHP version older than 8.2, the newest release that supports it
+is 2.1.0 (its `composer.json` requires PHP `>=5.6`); 3.0.0 raises the
+minimum to PHP 8.2 and is a breaking change (see the
+[Changelog](https://github.com/InitPHP/Events/blob/main/CHANGELOG.md)). Lock to
+the 2.1 line with:
 
 ```json
 {
     "require": {
-        "initphp/events": "^1.0"
+        "initphp/events": "^2.1"
     }
 }
 ```
 
-The 1.x line lacks the bundled low-level [`EventEmitter`](EventEmitter); use
-2.x whenever your PHP version allows.
+The 1.x line (`^1.0`) lacks the bundled low-level [`EventEmitter`](EventEmitter)
+and the priority fixes described in the [Migration Guide](Migration-Guide).
 
 ## Uninstall
 

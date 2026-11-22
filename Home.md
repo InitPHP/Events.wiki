@@ -1,7 +1,7 @@
 # InitPHP Events — Wiki
 
 Welcome to the official documentation for **`initphp/events`** — a tiny,
-zero-dependency event/hook library for PHP 5.6+.
+zero-dependency event/hook library for PHP 8.2+.
 
 It gives you two complementary APIs over the same core:
 
@@ -50,6 +50,7 @@ debug modes, and the migration path from the deprecated
 - [`Events` facade](Events-Facade)
 - [`EventEmitter`](EventEmitter)
 - [Listeners & Priorities](Listeners-and-Priorities)
+- [Once-Listeners & Removal](Once-and-Removal)
 - [Stopping Propagation](Stopping-Propagation)
 - [Simulate & Debug Mode](Simulate-and-Debug)
 
@@ -84,16 +85,18 @@ debug modes, and the migration path from the deprecated
 Pick the facade when you want a single, app-wide hook registry. Pick the
 emitter when you want a plain dependency you can hand to a service.
 
-> **What changed in 2.0?** Priorities are now actually honoured (1.x
-> dispatched in registration order), one-shot listeners are correctly
-> dropped after firing, and the high-level dispatcher gained `once()`,
-> `off()`, `removeAllListeners()`, plus a `reset()` test hook on the
+> **What changed in 2.x?** 2.0.0 merged the standalone `initphp/event-emitter`
+> package into this one (bundled `EventEmitter`, `EventEmitterInterface`,
+> backwards-compatibility aliases). 2.1.0 made priorities actually honoured
+> (earlier releases dispatched in registration order), made one-shot listeners
+> fire at most once through the facade, and gave the high-level dispatcher
+> `once()`, `off()`, `removeAllListeners()`, plus a `reset()` test hook on the
 > facade. Full list: [Migration Guide](Migration-Guide).
 
 ## Package metadata
 
 - **License**: MIT
-- **Minimum PHP**: 5.6
+- **Minimum PHP**: 8.2
 - **Packagist**: [`initphp/events`](https://packagist.org/packages/initphp/events)
 - **Source**: [github.com/InitPHP/Events](https://github.com/InitPHP/Events)
 - **Issues**: [github.com/InitPHP/Events/issues](https://github.com/InitPHP/Events/issues)

@@ -2,7 +2,7 @@
 
 `InitPHP\Events\EventEmitter` is the low-level, instantiable side of the
 package. It implements
-[`EventEmitterInterface`](API-Reference#interface-eventemitterinterface) and
+[`EventEmitterInterface`](API-Reference#interface-initphpeventseventemitterinterface) and
 exposes a Node.js-style API: `on`, `once`, `emit`, `removeListener`,
 `removeAllListeners`, `listeners`, `clearOnceListeners`.
 
@@ -32,6 +32,11 @@ If you would rather call the same registry statically from anywhere, use
 the [`Events` facade](Events-Facade).
 
 ## The full surface
+
+> Types in the signatures below document the contract. The source keeps the
+> untyped declarations of earlier releases (for example
+> `on($event, $listener, $priority = 100)`) and enforces the types at runtime
+> by throwing `\InvalidArgumentException`.
 
 ```php
 namespace InitPHP\Events;
@@ -95,10 +100,9 @@ listeners and is fired in the same iteration as them.
 > **Detachment semantic.** All `once` listeners for an event name are
 > cleared **as a group** on the first `emit($name)`, regardless of how
 > many you registered. If you `once` two listeners for the same event,
-> both fire on the first emit, then both are gone. If a listener throws
-> the cleanup does not run (the exception propagates out of `emit`
-> immediately); call `clearOnceListeners($event)` yourself if you need
-> the "fire at most once even on exceptions" contract.
+> both fire on the first emit, then both are gone. `emit()` removes them
+> *before* it invokes the listeners, so they are gone even if a listener
+> throws (the exception still propagates out of `emit`).
 
 ## `emit(string $event, array $arguments = []): void`
 
@@ -123,23 +127,28 @@ $emitter->emit('greet', ['World', 'Hello']);
 - **Return value is `void`.** Unlike [`Events::trigger()`](Events-Facade),
   `EventEmitter::emit()` ignores whatever listeners return — there is no
   short-circuit on `false`.
-- **One-shot listeners are dropped after the call.** This is the only
-  cleanup `emit()` performs. If you need to drop one-shots without
-  firing them first, call [`clearOnceListeners()`](#clearoncelistenersstring-event--null-void).
+- **One-shot listeners are dropped as dispatch starts.** `emit()` collects
+  the listeners, removes the event's one-shot listeners, and only then
+  invokes them. If you need to drop one-shots without firing them at all,
+  call [`clearOnceListeners()`](#clearoncelistenersstring-event--null-void).
 - If `$event` is not a string or `$arguments` is not an array,
   `\InvalidArgumentException` is thrown.
 
-> **Heads-up for upgraders.** The 1.x line of the standalone
+> **Heads-up for upgraders.** Tag `1.0` of the standalone
 > `initphp/event-emitter` package had a bug in `emit()` that silently
-> ran *no* listeners. That is fixed in `initphp/events:^2.0`. If your
-> 1.x code had `emit()` calls that quietly never invoked anything,
-> they will now actually fire — see [Migration Guide](Migration-Guide).
+> ran *no* listeners; `1.0.1` already fixed it, and so does every
+> `initphp/events` release. If you are upgrading from `1.0` and had `emit()`
+> calls that quietly never invoked anything, they will now actually fire —
+> see [Migration Guide](Migration-Guide).
 
 ## `removeListener(string $event, callable $listener): void`
 
 Detaches the **exact** listener instance previously registered for that
 event (across both `on` and `once` queues). Strict comparison (`===`) is
-used, so you must hand back the same callable reference you registered.
+used, so you must hand back the same callable you registered. Closures
+are compared by instance; `'function_name'` strings and
+`[$object, 'method']` / `[ClassName::class, 'method']` pairs are compared
+by value, so rebuilding those at the call site still matches.
 
 ```php
 $auditLog = function ($order) { /* … */ };
@@ -155,8 +164,11 @@ argument types.
 
 > **Closures are identity-compared.** Two anonymous functions with the
 > same body are *not* equal — you must keep a reference to the closure
-> you registered if you ever intend to remove it. Plain function names
-> (`'my_func'`) and `[$obj, 'method']` pairs are easier to pass around.
+> you registered if you ever intend to remove it. The same goes for the
+> first-class callable syntax (`$obj->method(...)`), which builds a new
+> `Closure` every time. Plain function names (`'my_func'`) and
+> `[$obj, 'method']` pairs are easier to pass around. See
+> [Once-Listeners & Removal](Once-and-Removal) for the full removal contract.
 
 ## `removeAllListeners(?string $event = null): void`
 
@@ -251,13 +263,17 @@ $bus
         echo "first-ever order welcomed: {$order['email']}\n";
     });
 
-$bus->emit('order.placed', [['id' => 1, 'email' => 'a@x']]);
-$bus->emit('order.placed', [['id' => 2, 'email' => 'b@x']]);
+$order1 = ['id' => 1, 'email' => 'a@x'];
+$order2 = ['id' => 2, 'email' => 'b@x'];
+$order3 = ['id' => 3, 'email' => 'c@x'];
+
+$bus->emit('order.placed', [$order1]);
+$bus->emit('order.placed', [$order2]);
 
 // Drop the audit logger for the third call.
 $bus->removeListener('order.placed', $logger);
 
-$bus->emit('order.placed', [['id' => 3, 'email' => 'c@x']]);
+$bus->emit('order.placed', [$order3]);
 ```
 
 Output:
